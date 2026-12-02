@@ -231,7 +231,7 @@ else
     COMMIT_DATE="$(git log -1 --format=%cI)"
 
     echo "Creating $TARBALL"
-    tar --sort=name --mtime="@$COMMIT_EPOCH" --owner=0 --group=0 --numeric-owner --format=gnu \
+    tar --sort=name --mtime="@$COMMIT_EPOCH" --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' --format=gnu \
         --exclude=.git --transform "s,^\.\(/\|\$\),$TOP_DIR/," -C "$WORK/sdk" -cf - . | gzip -n -9 > "$TARBALL"
 
     SHA="$(sha256sum "$TARBALL" | cut -d' ' -f1)"

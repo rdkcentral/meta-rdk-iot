@@ -20,7 +20,7 @@ GECKO_SDK_ARTIFACT_PATH ?= ""
 GECKO_SDK_SHA256 ?= "490abca10d1a21d8ed823749f7923e4d5ba60327319a8557f1407b2ed761b29c"
 
 # Default mode: clone the pristine tag from GitHub (v4.4.6). The anonymous python below replaces this in artifact mode.
-SRC_URI = "git://github.com/SiliconLabs/gecko_sdk.git;protocol=https;nobranch=1;lfs=1;name=gecko"
+SRC_URI = "git://github.com/SiliconLabs/gecko_sdk.git;protocol=https;nobranch=1;lfs=1;name=gecko;destsuffix=git"
 SRCREV_gecko = "59d2160fe448b13730a91c0f019a8b4c53c43eb2"
 
 # kirkstone has no UNPACKDIR; sources are unpacked into WORKDIR. On wrynose UNPACKDIR is defined by the core.

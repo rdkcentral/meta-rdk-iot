@@ -265,7 +265,7 @@ if [ "$DO_UPLOAD" = 1 ]; then
     esac
     echo "Uploading $(du -h "$TARBALL" | cut -f1) to $url"
     resp="$(mktemp "$OUT_DIR/upload-response.XXXXXX")"
-    trap 'rm -f "$resp"' EXIT
+    trap 'rm -f "$resp"; if [ -n "${WORK:-}" ]; then rm -rf "$WORK"; fi' EXIT
     code="$(do_curl -sS -o "$resp" -w '%{http_code}' -T "$TARBALL" -H "X-Checksum-Sha256: $SHA" "$url")" || die "upload failed"
     case "$code" in
         200|201) echo "Uploaded." ;;

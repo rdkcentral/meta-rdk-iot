@@ -21,8 +21,10 @@ Arguments:
   <version>                 SDK version, for example 4.4.6 or v4.4.6 (exactly one)
 
 Options:
+  --artifact-path PATH      Repository path under BASE_URL (default: silabs-zigbee/silabs/gsdk). Must match
+                            GECKO_SDK_ARTIFACT_PATH in the recipe or bbappend.
   --out-dir DIR             Output directory (default: ./out)
-  --upload [BASE_URL]       Upload to <BASE_URL>/silabs-zigbee/silabs/gsdk/<version>/gecko_sdk-<version>.tar.gz.
+  --upload [BASE_URL]       Upload to <BASE_URL>/<artifact-path>/<version>/gecko_sdk-<version>.tar.gz.
                             BASE_URL defaults to $RDK_ARTIFACTS_BASE_URL.
   --verify BASE_URL         Download the artifact from BASE_URL and compare its sha256
                             instead of building a tarball.
@@ -119,10 +121,12 @@ VERIFY_URL=""
 EXPECTED_SHA=""
 FORCE=0
 REUSE=0
+ARTIFACT_BASE_PATH="silabs-zigbee/silabs/gsdk"
 
 while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
+        --artifact-path) [ $# -ge 2 ] || die "--artifact-path needs an argument"; ARTIFACT_BASE_PATH="$2"; shift 2 ;;
         --out-dir) [ $# -ge 2 ] || die "--out-dir needs an argument"; OUT_DIR="$2"; shift 2 ;;
         --upload)
             DO_UPLOAD=1
@@ -143,7 +147,8 @@ done
 [ -n "$VERSION" ] || { usage >&2; die "missing <version>"; }
 
 TAG="v$VERSION"
-ARTIFACT_PATH="silabs-zigbee/silabs/gsdk/$VERSION"
+ARTIFACT_PATH="${ARTIFACT_BASE_PATH#/}"
+ARTIFACT_PATH="${ARTIFACT_PATH%/}/$VERSION"
 FILE_NAME="gecko_sdk-$VERSION.tar.gz"
 TOP_DIR="gecko_sdk-$VERSION"
 
@@ -176,9 +181,19 @@ if [ "$DO_UPLOAD" = 1 ]; then
     [ -n "$UPLOAD_URL" ] || die "--upload needs BASE_URL or RDK_ARTIFACTS_BASE_URL"
 fi
 
-require_tools sha256sum mktemp date
+require_tools sha256sum mktemp date flock
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+WORK=""
+RESP=""
+cleanup() {
+    [ -z "$RESP" ] || rm -f "$RESP"
+    [ -z "$WORK" ] || rm -rf "$WORK"
+}
+trap cleanup EXIT
+# Serialize concurrent runs that share an output directory and version.
+exec 9>"$OUT_DIR/.gecko_sdk-$VERSION.lock"
+flock 9
 TARBALL="$OUT_DIR/$FILE_NAME"
 INFO="$OUT_DIR/gecko_sdk-$VERSION.info"
 mapfile -t STAGE_DIRS < <(stage_dirs "$VERSION")
@@ -199,7 +214,6 @@ else
     tar --version 2>&1 | grep -q 'GNU tar' || die "GNU tar is required"
 
     WORK="$(mktemp -d "$OUT_DIR/work.XXXXXX")"
-    trap 'rm -rf "$WORK"' EXIT
 
     echo "Cloning $SDK_REPO_URL at $TAG (${#STAGE_DIRS[@]} directories)"
     git clone --depth 1 --sparse --branch "$TAG" "$SDK_REPO_URL" "$WORK/sdk"
@@ -232,10 +246,10 @@ else
 
     echo "Creating $TARBALL"
     tar --sort=name --mtime="@$COMMIT_EPOCH" --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' --format=gnu \
-        --exclude=.git --transform "s,^\.\(/\|\$\),$TOP_DIR/," -C "$WORK/sdk" -cf - . | gzip -n -9 > "$TARBALL"
+        --exclude=.git --transform "s,^\.\(/\|\$\),$TOP_DIR/," -C "$WORK/sdk" -cf - . | gzip -n -9 > "$WORK/$FILE_NAME"
 
-    SHA="$(sha256sum "$TARBALL" | cut -d' ' -f1)"
-    (cd "$OUT_DIR" && sha256sum "$FILE_NAME" > "$FILE_NAME.sha256")
+    SHA="$(sha256sum "$WORK/$FILE_NAME" | cut -d' ' -f1)"
+    (cd "$WORK" && sha256sum "$FILE_NAME" > "$FILE_NAME.sha256")
     {
         echo "source_url: $SDK_REPO_URL"
         echo "tag: $TAG"
@@ -248,7 +262,10 @@ else
         echo "stage_dirs_sha256: $STAGE_HASH"
         echo "stage_dirs: ${STAGE_DIRS[*]}"
         echo "created: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    } > "$INFO"
+    } > "$WORK/info"
+    mv -f "$WORK/$FILE_NAME" "$TARBALL"
+    mv -f "$WORK/$FILE_NAME.sha256" "$TARBALL.sha256"
+    mv -f "$WORK/info" "$INFO"
 fi
 cd "$OUT_DIR"
 
@@ -264,11 +281,18 @@ if [ "$DO_UPLOAD" = 1 ]; then
         *) die "HEAD returned HTTP $code for $url" ;;
     esac
     echo "Uploading $(du -h "$TARBALL" | cut -f1) to $url"
-    resp="$(mktemp "$OUT_DIR/upload-response.XXXXXX")"
-    trap 'rm -f "$resp"; if [ -n "${WORK:-}" ]; then rm -rf "$WORK"; fi' EXIT
+    RESP="$(mktemp "$OUT_DIR/upload-response.XXXXXX")"
+    resp="$RESP"
     code="$(do_curl -sS -o "$resp" -w '%{http_code}' -T "$TARBALL" -H "X-Checksum-Sha256: $SHA" "$url")" || die "upload failed"
     case "$code" in
-        200|201) echo "Uploaded." ;;
+        200|201)
+            echo "Uploaded."
+            remote_sha="$(do_curl -sS -L -I "$url" | tr -d '\r' | sed -n 's/^[Xx]-[Cc]hecksum-[Ss]ha256:[[:space:]]*//p' | tail -n 1)"
+            if [ -z "$remote_sha" ]; then
+                echo "warning: server did not report a sha256 for $url; run --verify to confirm" >&2
+            elif [ "$remote_sha" != "$SHA" ]; then
+                die "uploaded artifact sha256 $remote_sha does not match local $SHA (another uploader may have overwritten it)"
+            fi ;;
         401|403) auth_help "$host"; exit 1 ;;
         *)
             echo "server response (first 20 lines):" >&2

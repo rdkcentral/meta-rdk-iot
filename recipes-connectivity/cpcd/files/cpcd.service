@@ -3,7 +3,7 @@ Description=Silicon Labs Co-Processor Communication daemon
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/cpcd -c /etc/cpcd.conf
+ExecStart=@BINDIR@/cpcd -c @SYSCONFDIR@/cpcd.conf
 Restart=on-failure
 RestartSec=5
 

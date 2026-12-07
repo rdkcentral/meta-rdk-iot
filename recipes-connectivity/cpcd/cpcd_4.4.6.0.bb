@@ -7,13 +7,12 @@ LICENSE = "SiliconLabs-MSLA"
 NO_GENERIC_LICENSE[SiliconLabs-MSLA] = "LICENSE"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=5e588136d392e8e0e36bd310e9ca0ab3"
 
-SRC_URI = "git://github.com/SiliconLabs/cpc_daemon.git;protocol=https;branch=release/4.4 \
+SRC_URI = "git://github.com/SiliconLabs/cpc_daemon.git;protocol=https;branch=release/4.4;destsuffix=git \
            file://cpcd.service \
           "
 SRCREV = "5e10b3e45ace73058327425a3fbedf06b4bcccbb"
 
-S:kirkstone = "${WORKDIR}/git"
-UNPACKDIR:kirkstone = "${WORKDIR}"
+S = "${UNPACKDIR}/git"
 PR = "r0"
 
 inherit cmake pkgconfig systemd
@@ -25,6 +24,7 @@ PACKAGECONFIG[legacy-gpio-sysfs] = "-DUSE_LEGACY_GPIO_SYSFS=ON,-DUSE_LEGACY_GPIO
 do_install:append() {
     install -d ${D}${systemd_system_unitdir}
     install -m 0644 ${UNPACKDIR}/cpcd.service ${D}${systemd_system_unitdir}/cpcd.service
+    sed -i -e 's,@BINDIR@,${bindir},g' -e 's,@SYSCONFDIR@,${sysconfdir},g' ${D}${systemd_system_unitdir}/cpcd.service
 }
 
 PACKAGES =+ "lib${PN}"
